@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Invoices account</title>
+<style>
+  :root { color-scheme: light dark; --accent: #2f6fdf; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: #f2f2f7; color: #1c1c1e; display: flex; justify-content: center; padding: 48px 16px; }
+  @media (prefers-color-scheme: dark) { body { background: #000; color: #f2f2f7; } .card { background: #1c1c1e !important; } input { background: #2c2c2e !important; color: #f2f2f7; border-color: #3a3a3c !important; } }
+  .card { background: #fff; border-radius: 16px; padding: 28px 24px; max-width: 420px; width: 100%; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  h1 { font-size: 24px; margin: 0 0 8px; }
+  p { margin: 8px 0; }
+  .muted { opacity: .65; font-size: 15px; }
+  .icon { font-size: 44px; margin-bottom: 8px; }
+  label { display: block; font-size: 15px; margin: 14px 0 4px; }
+  input { width: 100%; font: inherit; padding: 12px; border: 1px solid #d1d1d6; border-radius: 10px; background: #fff; }
+  button, .button { display: block; width: 100%; margin-top: 18px; padding: 14px; font: inherit; font-weight: 600;
+           color: #fff; background: var(--accent); border: 0; border-radius: 12px; text-align: center; text-decoration: none; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  .error { color: #d70015; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div id="message">
+    <div class="icon" id="icon">⏳</div>
+    <h1 id="title">One moment…</h1>
+    <p id="text"></p>
+    <a class="button" id="open-app" href="invoiceapp://account" hidden>Open the app</a>
+  </div>
+
+  <form id="reset" hidden>
+    <div class="icon">🔑</div>
+    <h1>Choose a new password</h1>
+    <p class="muted">For <span id="reset-email">your account</span>.</p>
+    <label for="pw1">New password (8 or more characters)</label>
+    <input id="pw1" type="password" autocomplete="new-password" minlength="8" required>
+    <label for="pw2">Type it again</label>
+    <input id="pw2" type="password" autocomplete="new-password" minlength="8" required>
+    <p class="error" id="reset-error" hidden></p>
+    <button type="submit" id="reset-button">Save new password</button>
+  </form>
+</main>
+
+<script>
+// This page is where the invoice app's emails send people: confirming a new account,
+// resetting a password, and confirming an email change. Supabase checks the link first,
+// then sends the browser here with the result after the "#".
+const SUPABASE_URL = "https://tfpklwwbwnxuftjbcyhk.supabase.co";
+const SUPABASE_KEY = "sb_publishable_sj54mn3mhBRUXJ8Fy-eDZg_Sw_pa29O"; // publishable key: safe in a web page
+
+const $ = (id) => document.getElementById(id);
+const hash = new URLSearchParams(location.hash.slice(1));
+const query = new URLSearchParams(location.search);
+const get = (k) => hash.get(k) ?? query.get(k);
+
+// Don't leave the one-time login in the address bar or browser history.
+if (location.hash || location.search) history.replaceState(null, "", location.pathname);
+
+function show(icon, title, text, { openApp = true, error = false } = {}) {
+  $("reset").hidden = true;
+  $("message").hidden = false;
+  $("icon").textContent = icon;
+  $("title").textContent = title;
+  $("text").textContent = text;
+  $("text").className = error ? "error" : "";
+  $("open-app").hidden = !openApp;
+}
+
+function emailFromToken(token) {
+  try {
+    const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(part)).email || "";
+  } catch { return ""; }
+}
+
+const error = get("error_description") || get("error");
+const code = get("error_code") || "";
+const type = get("type");
+const token = get("access_token");
+const note = get("message"); // e.g. the first of two email-change links
+
+if (error) {
+  const expired = /expired|invalid/i.test(code + " " + error);
+  show("⚠️", expired ? "This link has expired" : "Something went wrong",
+    expired
+      ? "Links in these emails work once and only for a short time. Go back to the app and ask for a new email (Forgot password, or Send the confirmation email again)."
+      : error.replace(/\+/g, " "),
+    { error: !expired });
+} else if (type === "recovery" && token) {
+  $("message").hidden = true;
+  $("reset").hidden = false;
+  const email = emailFromToken(token);
+  if (email) $("reset-email").textContent = email;
+  $("reset").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const pw1 = $("pw1").value, pw2 = $("pw2").value;
+    const err = $("reset-error");
+    err.hidden = true;
+    if (pw1.length < 8) { err.textContent = "Please use at least 8 characters."; err.hidden = false; return; }
+    if (pw1 !== pw2) { err.textContent = "The two passwords don't match."; err.hidden = false; return; }
+    $("reset-button").disabled = true;
+    try {
+      const res = await fetch(SUPABASE_URL + "/auth/v1/user", {
+        method: "PUT",
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ password: pw1 }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const msg = body.msg || body.message || body.error_description || "";
+        throw new Error(/same/i.test(msg) ? "That's your current password. Choose a different one."
+          : /should be|weak|short/i.test(msg) ? msg
+          : res.status === 401 || res.status === 403 ? "This link has expired. Go back to the app and tap Forgot password again."
+          : "Couldn't save the password. " + msg);
+      }
+      show("✅", "Password changed", "Go back to the app and sign in with your new password.");
+    } catch (e) {
+      err.textContent = e.message;
+      err.hidden = false;
+      $("reset-button").disabled = false;
+    }
+  });
+} else if (type === "signup" || type === "invite" || type === "magiclink") {
+  show("✅", "Email confirmed", "Thanks! Go back to the app and sign in.");
+} else if (type === "email_change") {
+  show("✅", "Email changed", "Your new email is confirmed. Use it to sign in from now on.");
+} else if (note) {
+  show("📬", "One more link to tap", note.replace(/\+/g, " ") + " (We sent a link to your old and your new email. Tap the one in the other inbox too.)", { openApp: false });
+} else {
+  show("📄", "Invoices", "This page finishes things like confirming your email or resetting your password. Open it from the link in the email.", { openApp: false });
+}
+</script>
+</body>
+</html>
