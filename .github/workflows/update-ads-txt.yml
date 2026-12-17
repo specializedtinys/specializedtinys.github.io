@@ -22,7 +22,7 @@ jobs:
 
       - name: Download ads.txt from Ezoic
         run: |
-          curl -fsSL --retry 3 https://srv.adstxtmanager.com/19390/specializedtinys.com -o ads.txt.new
+          curl -fsSL --retry 3 https://srv.adstxtmanager.com/23170/specializedtinys.com -o ads.txt.new
           # Only accept a real ads.txt (lines like "domain, id, DIRECT|RESELLER")
           if ! grep -qiE '^[a-z0-9.-]+\s*,\s*[^,]+\s*,\s*(DIRECT|RESELLER)' ads.txt.new; then
             echo "Downloaded file doesn't look like ads.txt; keeping the old one."
