@@ -1,0 +1,44 @@
+# Keeps /ads.txt in sync with Ezoic's ads.txt manager.
+# GitHub Pages can't do the 301 redirect Ezoic recommends, so this copies the
+# file into the repo once a day (Ezoic's "Automated Updates" method).
+name: Update ads.txt
+
+on:
+  schedule:
+    - cron: "17 9 * * *"   # daily, ~1-2 AM Pacific
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/update-ads-txt.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download ads.txt from Ezoic
+        run: |
+          curl -fsSL --retry 3 https://srv.adstxtmanager.com/19390/specializedtinys.com -o ads.txt.new
+          # Only accept a real ads.txt (lines like "domain, id, DIRECT|RESELLER")
+          if ! grep -qiE '^[a-z0-9.-]+\s*,\s*[^,]+\s*,\s*(DIRECT|RESELLER)' ads.txt.new; then
+            echo "Downloaded file doesn't look like ads.txt; keeping the old one."
+            head -20 ads.txt.new
+            exit 1
+          fi
+          mv ads.txt.new ads.txt
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- ads.txt && git ls-files --error-unmatch ads.txt >/dev/null 2>&1; then
+            echo "ads.txt unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ads.txt
+          git commit -m "Update ads.txt from Ezoic"
+          git push
